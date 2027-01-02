@@ -8,23 +8,28 @@ import com.android.internal.app.HiddenNotificationInfo;
 import com.android.internal.app.IHiddenNotificationListener;
 
 import java.util.ArrayList;
-import java.util.HashMap;
+import java.util.Iterator;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.function.Function;
+import java.util.function.BiPredicate;
 
 public class HiddenNotificationController {
     private static final String TAG = "AxSandbox.Notif";
 
     private final RemoteCallbackList<IHiddenNotificationListener> mListeners = new RemoteCallbackList<>();
-    private final Map<String, HiddenNotificationInfo> mHiddenNotifications = new HashMap<>();
+    // The normal limits of the notification service do not apply to these
+    private static final int MAX_PER_PACKAGE = 50;
 
-    private Function<String, Boolean> mIsPackageHidden;
+    // Oldest first
+    private final Map<String, HiddenNotificationInfo> mHiddenNotifications = new LinkedHashMap<>();
+
+    private BiPredicate<String, Integer> mIsPackageHidden;
 
     public HiddenNotificationController() {
     }
 
-    public void setPackageHiddenChecker(Function<String, Boolean> checker) {
+    public void setPackageHiddenChecker(BiPredicate<String, Integer> checker) {
         mIsPackageHidden = checker;
     }
 
@@ -49,13 +54,15 @@ public class HiddenNotificationController {
     public void onHiddenNotificationPosted(HiddenNotificationInfo info) {
         if (info == null) return;
 
-        if (mIsPackageHidden != null && !mIsPackageHidden.apply(info.packageName)) {
+        if (mIsPackageHidden != null && !mIsPackageHidden.test(info.packageName, info.userId)) {
             Slog.w(TAG, "Rejecting notification from non-hidden package: " + info.packageName);
             return;
         }
 
         synchronized (mHiddenNotifications) {
+            mHiddenNotifications.remove(info.key);
             mHiddenNotifications.put(info.key, info);
+            trimLocked(info.packageName, info.userId);
         }
 
         int count = mListeners.beginBroadcast();
@@ -87,13 +94,29 @@ public class HiddenNotificationController {
         mListeners.finishBroadcast();
     }
 
-    public void clearNotificationsForPackage(String packageName) {
+    private void trimLocked(String packageName, int userId) {
+        int count = 0;
+        for (HiddenNotificationInfo info : mHiddenNotifications.values()) {
+            if (info.userId == userId && packageName.equals(info.packageName)) count++;
+        }
+        Iterator<HiddenNotificationInfo> it = mHiddenNotifications.values().iterator();
+        while (count > MAX_PER_PACKAGE && it.hasNext()) {
+            HiddenNotificationInfo info = it.next();
+            if (info.userId == userId && packageName.equals(info.packageName)) {
+                it.remove();
+                count--;
+            }
+        }
+    }
+
+    public void clearNotificationsForPackage(String packageName, int userId) {
         if (packageName == null) return;
 
         List<String> keysToRemove = new ArrayList<>();
         synchronized (mHiddenNotifications) {
             for (Map.Entry<String, HiddenNotificationInfo> entry : mHiddenNotifications.entrySet()) {
-                if (packageName.equals(entry.getValue().packageName)) {
+                if (entry.getValue().userId == userId
+                        && packageName.equals(entry.getValue().packageName)) {
                     keysToRemove.add(entry.getKey());
                 }
             }
