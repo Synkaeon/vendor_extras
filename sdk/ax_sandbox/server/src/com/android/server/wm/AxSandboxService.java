@@ -75,7 +75,6 @@ public final class AxSandboxService extends SystemService {
                 mIsolationService.setRestrictedGids(packageName, null, 999);
                 mIsolationService.setSandboxDataIsolationEnabled(packageName, false, 999);
             }
-            mAppHideService.clearNotificationsForPackage(packageName);
         }
     };
 
@@ -287,6 +286,10 @@ public final class AxSandboxService extends SystemService {
 
     public List<HiddenNotificationInfo> getHiddenNotifications() {
         return mAppHideService.getHiddenNotifications();
+    }
+
+    public void clearHiddenNotifications(String packageName, int userId) {
+        mAppHideService.clearNotificationsForPackage(packageName, userId);
     }
 
     public void onHiddenNotificationPosted(HiddenNotificationInfo info) {
